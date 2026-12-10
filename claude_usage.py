@@ -265,6 +265,22 @@ def collect_5h_window() -> int:
     return total
 
 
+def live_transcripts() -> frozenset[str]:
+    """Transcripts modified within LIVE_WINDOW_MIN. Stat-only, so the watchdog can call it often."""
+    cutoff = time.time() - LIVE_WINDOW_MIN * 60
+    paths = set()
+    try:
+        for jsonl_file in PROJECTS_DIR.glob("*/*.jsonl"):
+            try:
+                if jsonl_file.stat().st_mtime >= cutoff:
+                    paths.add(str(jsonl_file))
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return frozenset(paths)
+
+
 def collect_live_contexts() -> list[dict]:
     """Return live context usage per active Claude session, most-full first."""
     cutoff = time.time() - LIVE_WINDOW_MIN * 60
@@ -589,6 +605,9 @@ class UsageWindow(QWidget):
         self._last_refresh = 0.0  # wall-clock seconds (time.time()), so sleep counts
         self._next_reset_ts: float = 0.0  # earliest upcoming rate-limit reset
         self._live_contexts: list[dict] = []
+        # Live transcripts seen by the last refresh; the watchdog refreshes early when the
+        # set changes (a session started or went idle) instead of waiting out 5 minutes.
+        self._live_paths: frozenset[str] = frozenset()
         self.refresh()
         # Watchdog fires every 30s and triggers a refresh if >5 min of wall-clock time
         # have elapsed since the last completed refresh. Because time.time() advances
@@ -713,6 +732,8 @@ class UsageWindow(QWidget):
         reset_lag = now - self._next_reset_ts if self._next_reset_ts else -1
         interval = 60 if 0 <= reset_lag < 15 * 60 else 5 * 60
         if now - self._last_refresh >= interval:
+            self.refresh()
+        elif not self._refreshing and live_transcripts() != self._live_paths:
             self.refresh()
 
     def _toggle_auto(self):
@@ -998,6 +1019,7 @@ class UsageWindow(QWidget):
 
         def _worker():
             try:
+                self._live_paths = live_transcripts()
                 daily = collect_usage()
                 win_tokens = collect_5h_window()
                 rl = load_combined_rate_limits()

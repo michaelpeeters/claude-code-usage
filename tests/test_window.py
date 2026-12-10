@@ -340,6 +340,28 @@ def test_watchdog_triggers_refresh_after_elapsed_time(qapp, tmp_path):
         win.close()
 
 
+def test_watchdog_refreshes_when_new_session_appears(qapp, tmp_path):
+    """A new transcript (session started) triggers a refresh before the 5-min interval."""
+    with (
+        patch("claude_usage.PROJECTS_DIR", tmp_path),
+        patch("claude_usage.STATS_CACHE", tmp_path / "none.json"),
+    ):
+        win = UsageWindow()
+        _wait_for_refresh(win, qapp)
+        win.auto_btn.setChecked(True)
+        win._watchdog()
+        assert not win._refreshing  # nothing changed, interval not elapsed
+        proj = tmp_path / "-home-user-proj"
+        proj.mkdir()
+        (proj / "s1.jsonl").write_text("{}\n")
+        win._watchdog()
+        assert win._refreshing
+        _wait_for_refresh(win, qapp)
+        win._watchdog()
+        assert not win._refreshing  # new session already seen by that refresh
+        win.close()
+
+
 def test_watchdog_skips_when_auto_off(qapp, tmp_path):
     """_watchdog must not trigger a refresh when the auto-refresh button is unchecked."""
     with (
