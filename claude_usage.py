@@ -582,6 +582,7 @@ class UsageWindow(QWidget):
     _restart_app = pyqtSignal(str)  # emitted from install thread → main thread relaunches
     _update_failed = pyqtSignal(str)  # emitted from install thread on failure → main thread resets button
     _refresh_done = pyqtSignal(dict, int, dict)  # daily, win_tokens, rate_limits
+    _refresh_failed = pyqtSignal(str)  # emitted from refresh thread → main thread shows error
 
     def __init__(self):
         super().__init__()
@@ -600,6 +601,7 @@ class UsageWindow(QWidget):
         self._restart_app.connect(self._do_restart)
         self._update_failed.connect(self._on_update_failed)
         self._refresh_done.connect(self._apply_refresh)
+        self._refresh_failed.connect(self._on_refresh_failed)
         self._refreshing = False
         self._refresh_started: float = 0.0  # wall-clock time the current refresh began
         self._last_refresh = 0.0  # wall-clock seconds (time.time()), so sleep counts
@@ -626,7 +628,12 @@ class UsageWindow(QWidget):
         # Debounced so dragging the window doesn't hammer disk with a write per pixel.
         self._pos_save_timer = QTimer(self)
         self._pos_save_timer.setSingleShot(True)
-        self._pos_save_timer.timeout.connect(lambda: _save_position(self.pos()))
+        # A bound method, not a lambda: PyQt drops bound-method slots when the window is
+        # destroyed, while a lambda can still fire on a freed widget (access violation on Windows).
+        self._pos_save_timer.timeout.connect(self._save_position_now)
+
+    def _save_position_now(self):
+        _save_position(self.pos())
 
     def _spawn_update_check(self):
         threading.Thread(target=self._check_for_update, daemon=True).start()
@@ -1026,8 +1033,8 @@ class UsageWindow(QWidget):
                 self._live_contexts = collect_live_contexts()
                 self._refresh_done.emit(daily, win_tokens, rl)
             except BaseException as e:
-                self._refreshing = False
-                self.updated_label.setText(f"Error: {e}")
+                # Widgets may only be touched from the GUI thread: hand the error over.
+                self._refresh_failed.emit(f"Error: {e}")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1246,7 +1253,12 @@ class UsageWindow(QWidget):
         self._pos_save_timer.start(500)
         super().moveEvent(event)
 
+    def _on_refresh_failed(self, msg: str):
+        self._refreshing = False
+        self.updated_label.setText(msg)
+
     def closeEvent(self, event):
+        self._pos_save_timer.stop()
         _save_position(self.pos())
         super().closeEvent(event)
 
