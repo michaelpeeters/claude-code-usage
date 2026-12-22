@@ -287,8 +287,22 @@ if [[ "$PLATFORM" == "linux" ]]; then
     esac
     [[ -z "$ASSET_URL" ]] && { red "No Linux AppImage found in release $LATEST_TAG."; exit 1; }
 elif [[ "$PLATFORM" == "macos" ]]; then
-    ASSET_URL=$(pick_asset "macos\.zip")
-    [[ -z "$ASSET_URL" ]] && { red "No macOS zip found in release $LATEST_TAG."; exit 1; }
+    ASSET_URL=$(pick_asset "macos\.zip" || true)
+    if [[ -z "$ASSET_URL" ]]; then
+        # The macOS build is added after the release is published: use the newest one that has it.
+        ASSETS=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=10" 2>/dev/null \
+            | grep '"browser_download_url"' \
+            | sed 's/.*"browser_download_url": *"\([^"]*\)".*/\1/' || true)
+        ASSET_URL=$(pick_asset "macos\.zip" || true)
+        [[ -z "$ASSET_URL" ]] && { red "No macOS zip found in recent releases."; exit 1; }
+        info "$LATEST_TAG has no macOS build yet"
+        LATEST_TAG=$(basename "$(dirname "$ASSET_URL")")
+        if [[ "$CURRENT_TAG" == "$LATEST_TAG" ]]; then
+            green "Already on the newest macOS build ($LATEST_TAG)."
+            exit 0
+        fi
+        info "Using           : $LATEST_TAG"
+    fi
 fi
 
 # ── download ───────────────────────────────────────────────────────────────

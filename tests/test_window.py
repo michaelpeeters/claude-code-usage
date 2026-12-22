@@ -17,7 +17,14 @@ from PyQt6.QtCore import QSize
 from PyQt6.QtGui import QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication
 
-from claude_usage import MiniBarChart, PaceBar, UsageWindow, collect_live_contexts, fmt_tokens
+from claude_usage import (
+    _ASSET_SUFFIX,
+    MiniBarChart,
+    PaceBar,
+    UsageWindow,
+    collect_live_contexts,
+    fmt_tokens,
+)
 
 
 @pytest.fixture(scope="module")
@@ -134,14 +141,18 @@ def test_paint_mini_bar_chart(qapp):
         p.end()
 
 
-def test_check_for_update_emits_signal(qapp, tmp_path):
-    """_check_for_update should emit _update_available when a newer version exists.
+@pytest.mark.parametrize("platform_built", [True, False])
+def test_check_for_update_emits_signal(qapp, tmp_path, platform_built):
+    """_check_for_update should emit _update_available when a newer version exists
+    and its file for this platform has been published.
     Mocks the network call so the test is offline-safe."""
     import json
     from unittest.mock import MagicMock
 
     fake_response = MagicMock()
-    fake_response.read.return_value = json.dumps({"tag_name": "v9.9.9"}).encode()
+    names = ["claude-usage-v9.9.9-x86_64.AppImage", "claude-usage-v9.9.9-macos.zip", "claude-usage.exe"]
+    assets = [{"name": n} for n in names if n.endswith(_ASSET_SUFFIX) == platform_built]
+    fake_response.read.return_value = json.dumps({"tag_name": "v9.9.9", "assets": assets}).encode()
     fake_response.__enter__ = lambda s: s
     fake_response.__exit__ = MagicMock(return_value=False)
 
@@ -157,7 +168,7 @@ def test_check_for_update_emits_signal(qapp, tmp_path):
         win._update_available.connect(received.append)
         win._check_for_update()  # run synchronously in test
 
-    assert received == ["v9.9.9"]
+    assert received == (["v9.9.9"] if platform_built else [])
     win.close()
 
 

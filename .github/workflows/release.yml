@@ -143,14 +143,17 @@ jobs:
           path: dist/claude-usage.exe
 
   # ── GitHub Release ────────────────────────────────────────────────────────
+  # Published as soon as the AppImage is ready: GitHub's macOS runners can be out of
+  # capacity for hours. The other platforms add their file when their build finishes;
+  # if one never got a runner, `gh run rerun <id> --failed` adds it later.
   publish:
     name: Publish release
-    needs: [appimage, macos, windows]
+    needs: [appimage]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
-          merge-multiple: true
+          name: claude-usage-linux
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
@@ -159,8 +162,6 @@ jobs:
           generate_release_notes: true
           files: |
             *.AppImage
-            *.zip
-            *.exe
 
       - name: Prune old releases (keep 5)
         env:
@@ -170,3 +171,29 @@ jobs:
             | jq -r '.[] | select(.isDraft == false and .isPrerelease == false) | .tagName' \
             | tail -n +6 \
             | xargs -I{} gh release delete {} --repo ${{ github.repository }} --yes --cleanup-tag || true
+
+  attach-macos:
+    name: Add macOS app to release
+    needs: [publish, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: claude-usage-macos
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$REL_TAG" *.zip --clobber --repo "$GITHUB_REPOSITORY"
+
+  attach-windows:
+    name: Add Windows exe to release
+    needs: [publish, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: claude-usage-windows
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$REL_TAG" *.exe --clobber --repo "$GITHUB_REPOSITORY"

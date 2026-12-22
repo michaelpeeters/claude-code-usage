@@ -31,7 +31,7 @@ CI runs lint + type checks + tests on Linux (Python 3.10–3.13), macOS, and Win
 
 ## Packaging
 
-Binaries (AppImage / macOS `.app` / Windows `.exe`) are built and published automatically on every push to `main`. Download from the [Releases](https://github.com/michaelpeeters/claude-code-usage/releases) page.
+Binaries (AppImage / macOS `.app` / Windows `.exe`) are built and published automatically on every push to `main`. The release appears once the AppImage is ready; the macOS and Windows files are added when their builds finish. If GitHub had no macOS runner, add the file later with `gh run rerun <run-id> --failed`. Download from the [Releases](https://github.com/michaelpeeters/claude-code-usage/releases) page.
 
 ## Contributing
 

@@ -60,7 +60,26 @@ if ($CurrentTag) { Write-Host "  Installed       : $CurrentTag" }
 # ── find exe asset ────────────────────────────────────────────────────────
 
 $Asset = $Release.assets | Where-Object { $_.name -match "claude-usage.*\.exe" } | Select-Object -First 1
-if (-not $Asset) { Write-Red "No .exe found in release $LatestTag."; exit 1 }
+if (-not $Asset) {
+    # The Windows build is added after the release is published: use the newest one that has it.
+    Write-Host "  $LatestTag has no Windows build yet"
+    try {
+        $Releases = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases?per_page=10"
+    } catch {
+        Write-Red "Failed to reach GitHub API: $_"
+        exit 1
+    }
+    foreach ($r in $Releases) {
+        $Asset = $r.assets | Where-Object { $_.name -match "claude-usage.*\.exe" } | Select-Object -First 1
+        if ($Asset) { $LatestTag = $r.tag_name; break }
+    }
+    if (-not $Asset) { Write-Red "No .exe found in recent releases."; exit 1 }
+    if ($CurrentTag -eq $LatestTag) {
+        Write-Green "Already on the newest Windows build ($LatestTag)."
+        exit 0
+    }
+    Write-Host "  Using           : $LatestTag"
+}
 
 # ── download ───────────────────────────────────────────────────────────────
 

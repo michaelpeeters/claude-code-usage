@@ -41,6 +41,10 @@ SETTINGS_CACHE = CLAUDE_DIR / "claude-usage-settings.json"
 CLAUDE_CONFIG = Path.home() / ".claude.json"
 LIMIT_RESET_URL = "https://clau.de/reset"
 
+# Release file for this platform. Linux is published first and the others are added when
+# their build finishes, so a release can exist before this platform's file does.
+_ASSET_SUFFIX = {"darwin": "-macos.zip", "win32": ".exe"}.get(sys.platform, ".AppImage")
+
 LIVE_WINDOW_MIN = 30  # minutes; sessions with mtime older than this are considered inactive
 # Claude Code auto-compacts before the full context window is consumed (~90% observed).
 COMPACT_WARN_PCT = 80
@@ -716,7 +720,8 @@ class UsageWindow(QWidget):
                         continue
                     raise
             latest = data.get("tag_name", "")
-            if latest and latest != APP_VERSION:
+            has_asset = any(a.get("name", "").endswith(_ASSET_SUFFIX) for a in data.get("assets", []))
+            if latest and latest != APP_VERSION and has_asset:
                 self._update_available.emit(latest)
         except Exception:
             pass
