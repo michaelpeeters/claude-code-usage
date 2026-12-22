@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -13,8 +14,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -37,6 +38,8 @@ PROJECTS_DIR = CLAUDE_DIR / "projects"
 RATE_LIMITS_CACHE = CLAUDE_DIR / "rate-limits-cache.json"
 POS_CACHE = CLAUDE_DIR / "claude-usage-pos.json"
 SETTINGS_CACHE = CLAUDE_DIR / "claude-usage-settings.json"
+CLAUDE_CONFIG = Path.home() / ".claude.json"
+LIMIT_RESET_URL = "https://clau.de/reset"
 
 LIVE_WINDOW_MIN = 30  # minutes; sessions with mtime older than this are considered inactive
 # Claude Code auto-compacts before the full context window is consumed (~90% observed).
@@ -232,6 +235,53 @@ def load_combined_rate_limits() -> dict:
 
 def _rl_source(entry: dict) -> str:
     return "via Desktop" if entry.get("source") == "desktop" else "real data"
+
+
+# ---------------------------------------------------------------------------
+# Promotional limit resets — Claude Code caches its announcement texts in
+# ~/.claude.json, e.g. "You have a limit reset to use by Dec 24". Matched on the
+# wording because the keys are internal codenames. Undocumented: any surprise
+# just means "no hint". The cache doesn't say whether the reset was already used,
+# hence the dismiss button in the UI.
+# ---------------------------------------------------------------------------
+
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_LIMIT_RESET_RE = re.compile(r"\blimit reset to use by ([A-Z][a-z]{2})[a-z]*\.? (\d{1,2})\b")
+
+
+def _iter_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _iter_strings(v)
+
+
+def load_limit_reset() -> dict:
+    """Announced limit reset as {"id": "2026-12-24", "label": "Dec 24"}; {} if none or expired."""
+    try:
+        cfg = json.loads(CLAUDE_CONFIG.read_text(encoding="utf-8"))
+        now = datetime.now(timezone.utc)
+        for key in ("cachedGrowthBookFeatures", "cachedFeatureFlags"):
+            fetched_ms = cfg.get(f"{key}At")
+            fetched = datetime.fromtimestamp(fetched_ms / 1000, timezone.utc) if fetched_ms else now
+            for text in _iter_strings(cfg.get(key)):
+                m = _LIMIT_RESET_RE.search(text)
+                if not m or m[1].lower() not in _MONTHS:
+                    continue
+                month, day = _MONTHS.index(m[1].lower()) + 1, int(m[2])
+                # The text has no year: a month far behind the fetch date means next year.
+                year = fetched.year + (1 if month < fetched.month - 6 else 0)
+                # Assume the date runs to midnight Pacific (UTC-8), i.e. 08:00 UTC the day after.
+                deadline = datetime(year, month, day, 8, tzinfo=timezone.utc) + timedelta(days=1)
+                if now < deadline:
+                    return {"id": f"{year}-{month:02d}-{day:02d}", "label": f"{m[1]} {day}"}
+    except Exception:
+        pass
+    return {}
 
 
 def collect_5h_window() -> int:
@@ -607,6 +657,7 @@ class UsageWindow(QWidget):
         self._last_refresh = 0.0  # wall-clock seconds (time.time()), so sleep counts
         self._next_reset_ts: float = 0.0  # earliest upcoming rate-limit reset
         self._live_contexts: list[dict] = []
+        self._limit_reset: dict = {}  # announced limit reset, see load_limit_reset()
         # Live transcripts seen by the last refresh; the watchdog refreshes early when the
         # set changes (a session started or went idle) instead of waiting out 5 minutes.
         self._live_paths: frozenset[str] = frozenset()
@@ -970,6 +1021,38 @@ class UsageWindow(QWidget):
         root.addWidget(self._models_hdr_btn)
         root.addWidget(self._models_container)
 
+        # ── limit-reset hint ─────────────────────────────────────────────
+        self._reset_row = QWidget()
+        reset_lay = QHBoxLayout(self._reset_row)
+        reset_lay.setContentsMargins(0, 0, 0, 0)
+        self._reset_btn = QPushButton()
+        self._reset_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none;"
+            f" color: {ACCENT}; font-size: 10px; text-align: left; padding: 0; }}"
+            f" QPushButton:hover {{ text-decoration: underline; }}"
+        )
+        self._reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reset_btn.setToolTip(
+            f"Announced by Claude Code. Click to open {LIMIT_RESET_URL}\n"
+            "or run /limit-reset in Claude Code.\n"
+            "This app can't tell whether you already used it."
+        )
+        self._reset_btn.clicked.connect(self._open_limit_reset)
+        self._reset_dismiss_btn = QPushButton("✕")
+        self._reset_dismiss_btn.setFixedWidth(16)
+        self._reset_dismiss_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none;"
+            " color: #555; font-size: 10px; padding: 0; }"
+            f" QPushButton:hover {{ color: {FG}; }}"
+        )
+        self._reset_dismiss_btn.setToolTip("Already used it? Hide this hint")
+        self._reset_dismiss_btn.clicked.connect(self._dismiss_limit_reset)
+        reset_lay.addWidget(self._reset_btn)
+        reset_lay.addStretch()
+        reset_lay.addWidget(self._reset_dismiss_btn)
+        self._reset_row.setVisible(False)
+        root.addWidget(self._reset_row)
+
         # ── footer ───────────────────────────────────────────────────────
         self._update_btn = QPushButton()
         self._update_btn.setStyleSheet(
@@ -1010,6 +1093,32 @@ class UsageWindow(QWidget):
         lay.addWidget(lbl)
         return box, val_lbl
 
+    def _update_limit_reset(self):
+        """Show the hint while a reset is announced and the user hasn't dismissed that one."""
+        lr = self._limit_reset
+        show = bool(lr) and _load_settings().get("dismissed_limit_reset") != lr["id"]
+        if show:
+            self._reset_btn.setText(f"⟳ Limit reset available · use by {lr['label']}")
+        self._reset_row.setVisible(show)
+
+    def _open_limit_reset(self):
+        if sys.platform.startswith("linux"):
+            # Strip AppImage-injected library paths so the system browser uses system libs.
+            env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")}
+            try:
+                subprocess.Popen(["xdg-open", LIMIT_RESET_URL], env=env)
+                return
+            except OSError:
+                pass
+        QDesktopServices.openUrl(QUrl(LIMIT_RESET_URL))
+
+    def _dismiss_limit_reset(self):
+        s = _load_settings()
+        s["dismissed_limit_reset"] = self._limit_reset.get("id")
+        _save_settings(s)
+        self._reset_row.setVisible(False)
+        self.adjustSize()
+
     def _toggle_pin(self):
         self.always_on_top = self.pin_btn.isChecked()
         geo = self.geometry()
@@ -1031,6 +1140,7 @@ class UsageWindow(QWidget):
                 win_tokens = collect_5h_window()
                 rl = load_combined_rate_limits()
                 self._live_contexts = collect_live_contexts()
+                self._limit_reset = load_limit_reset()
                 self._refresh_done.emit(daily, win_tokens, rl)
             except BaseException as e:
                 # Widgets may only be touched from the GUI thread: hand the error over.
@@ -1185,6 +1295,8 @@ class UsageWindow(QWidget):
             self.extra_lbl.setVisible(True)
         else:
             self.extra_lbl.setVisible(False)
+
+        self._update_limit_reset()
 
         # live context
         while self.context_box.count():

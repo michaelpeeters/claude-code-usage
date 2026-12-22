@@ -131,6 +131,7 @@ def shoot(app: QApplication, scenario: tuple) -> None:
     _no_settings = Path(_TMPDIR) / f"{filename}.json"
     with (
         patch("claude_usage.SETTINGS_CACHE", _no_settings),
+        patch("claude_usage.CLAUDE_CONFIG", Path(_TMPDIR) / "no-claude.json"),
         patch("claude_usage.PROJECTS_DIR", Path(_TMPDIR)),
         patch("claude_usage.STATS_CACHE", Path(_TMPDIR) / "none.json"),
         patch("claude_usage.collect_live_contexts", return_value=[]),

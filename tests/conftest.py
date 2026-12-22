@@ -12,3 +12,10 @@ def _no_desktop_usage(tmp_path_factory):
         patch("claude_usage_cli.DESKTOP_USAGE_HISTORY", missing),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_claude_config(tmp_path_factory):
+    """Keep the dev machine's real ~/.claude.json out of the tests."""
+    with patch("claude_usage.CLAUDE_CONFIG", tmp_path_factory.mktemp("config") / ".claude.json"):
+        yield

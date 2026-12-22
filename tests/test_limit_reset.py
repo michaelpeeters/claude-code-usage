@@ -1,0 +1,97 @@
+"""Tests for the promotional limit-reset hint."""
+
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+
+os.environ.setdefault("DISPLAY", ":99")
+
+from PyQt6.QtWidgets import QApplication
+
+import claude_usage
+from claude_usage import UsageWindow, load_limit_reset
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    yield QApplication.instance() or QApplication([])
+
+
+def _write(text: str, fetched: datetime | None = None, key: str = "cachedGrowthBookFeatures") -> None:
+    cfg: dict = {key: {"some_codename": {"notes": [1, {"copy": text}]}}}
+    if fetched:
+        cfg[f"{key}At"] = fetched.timestamp() * 1000
+    claude_usage.CLAUDE_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def _day(delta: int) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=delta)
+
+
+@pytest.mark.parametrize("key", ["cachedGrowthBookFeatures", "cachedFeatureFlags"])
+@pytest.mark.parametrize("month_fmt", ["%b", "%B"])
+def test_announced_reset(key, month_fmt):
+    d = _day(3)
+    _write(f"plus a limit reset to use by {d.strftime(month_fmt)} {d.day} at `clau.de/reset`.", _day(0), key)
+    assert load_limit_reset() == {"id": d.strftime("%Y-%m-%d"), "label": f"{d.strftime('%b')} {d.day}"}
+
+
+def test_expired_reset():
+    d = _day(-3)
+    _write(f"You have a limit reset to use by {d.strftime('%b')} {d.day}", _day(-5))
+    assert load_limit_reset() == {}
+
+
+def test_stale_cache_does_not_revive_old_reset():
+    d = _day(3)
+    _write(f"You have a limit reset to use by {d.strftime('%b')} {d.day}", _day(-365))
+    assert load_limit_reset() == {}
+
+
+@pytest.mark.parametrize(
+    "text", ["Weekly reset used", "limit reset to use by Foo 12", "limit reset to use by Feb 31"]
+)
+def test_unusable_text(text):
+    _write(text)
+    assert load_limit_reset() == {}
+
+
+def test_missing_or_broken_config():
+    assert load_limit_reset() == {}
+    claude_usage.CLAUDE_CONFIG.write_text("[]")
+    assert load_limit_reset() == {}
+    claude_usage.CLAUDE_CONFIG.write_text("{broken")
+    assert load_limit_reset() == {}
+
+
+def test_hint_shown_and_dismissed_per_reset(qapp, tmp_path):
+    with (
+        patch("claude_usage.PROJECTS_DIR", tmp_path),
+        patch("claude_usage.STATS_CACHE", tmp_path / "none.json"),
+        patch("claude_usage.SETTINGS_CACHE", tmp_path / "settings.json"),
+    ):
+        win = UsageWindow()
+        deadline = time.monotonic() + 3
+        while win._refreshing and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert not win._refreshing
+        assert win._reset_row.isHidden()
+
+        win._limit_reset = {"id": "2026-12-24", "label": "Dec 24"}
+        win._apply_refresh({}, 0, {})
+        assert not win._reset_row.isHidden()
+        assert "Dec 24" in win._reset_btn.text()
+
+        win._reset_dismiss_btn.click()
+        win._apply_refresh({}, 0, {})
+        assert win._reset_row.isHidden()
+
+        win._limit_reset = {"id": "2027-03-01", "label": "Mar 1"}
+        win._apply_refresh({}, 0, {})
+        assert not win._reset_row.isHidden()
+        win.close()
