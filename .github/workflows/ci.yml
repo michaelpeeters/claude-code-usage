@@ -46,21 +46,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: pytest tests/ -v
 
-  test-macos:
-    name: test (macos, 3.12)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Install Python dependencies
-        run: pip install PyQt6 pytest
-      - name: Run tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: pytest tests/ -v
-
   test-windows:
     name: test (windows, 3.12)
     runs-on: windows-latest
@@ -79,7 +64,7 @@ jobs:
   gate:
     name: CI gate
     runs-on: ubuntu-latest
-    needs: [lint, test-linux, test-macos, test-windows]
+    needs: [lint, test-linux, test-windows]
     if: always()
     steps:
       - name: All checks passed

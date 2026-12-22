@@ -105,7 +105,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install PyInstaller + app deps
-        run: pip install PyInstaller PyQt6 Pillow
+        run: pip install PyInstaller PyQt6 Pillow pytest
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest tests/ -v
       - name: Inject release version
         run: sed -i "" "s/APP_VERSION = .*/APP_VERSION = \"${{ env.REL_TAG }}\"/" claude_usage.py
       - name: Bundle

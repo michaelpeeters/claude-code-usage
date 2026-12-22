@@ -1,0 +1,30 @@
+name: CI macOS
+
+# Separate from CI because CI's success triggers the release: GitHub's macOS runners can be
+# out of capacity for hours, and that must not block Linux and Windows. The macOS job in
+# release.yml runs the tests again before it bundles the app.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-macos:
+    name: test (macos, 3.12)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: pip install PyQt6 pytest
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest tests/ -v
