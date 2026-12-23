@@ -245,8 +245,8 @@ def _rl_source(entry: dict) -> str:
 # Promotional limit resets — Claude Code caches its announcement texts in
 # ~/.claude.json, e.g. "You have a limit reset to use by Dec 24". Matched on the
 # wording because the keys are internal codenames. Undocumented: any surprise
-# just means "no hint". The cache doesn't say whether the reset was already used,
-# hence the dismiss button in the UI.
+# just means "no hint". Whether it was already used comes from the usage snapshot in
+# the same file, see _limit_reset_used(); the dismiss button covers what that misses.
 # ---------------------------------------------------------------------------
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -264,10 +264,60 @@ def _iter_strings(obj):
             yield from _iter_strings(v)
 
 
+_RESET_MIN_DROP = 5  # weekly %-points; anything smaller could be rounding
+
+
+def _limit_reset_used(cfg: dict) -> bool:
+    """Whether the account's limit reset is already spent, as far as local data can tell.
+
+    Claude Code's usage snapshot lists the resets left, but is only refreshed now and
+    then. Weekly usage never falls within one weekly window, so a drop since the
+    snapshot also means the reset was used.
+    """
+    try:
+        snap = cfg["cachedUsageUtilization"]
+        account = cfg.get("oauthAccount") or {}
+        if account.get("accountUuid", snap.get("accountUuid")) != snap.get("accountUuid"):
+            return False  # snapshot of another account
+        grants = snap["utilization"]["cedar_ember"]["grants"]
+        left = sum(g["resets_left"] for g in grants)
+        if left != 1:
+            return left < 1  # with several left, one drop doesn't mean they're all gone
+        fetched = snap["fetchedAtMs"] / 1000
+        weekly = snap["utilization"]["seven_day"]
+        window_end = datetime.fromisoformat(weekly["resets_at"]).timestamp()
+        threshold = weekly["utilization"] - _RESET_MIN_DROP
+    except Exception:
+        return False
+
+    # Desktop's history is timestamped and kept for 30 days, so this keeps working
+    # after the weekly window rolls over.
+    try:
+        org = account.get("organizationUuid")
+        for sample in json.loads(DESKTOP_USAGE_HISTORY.read_text())["samples"]:
+            if org and sample.get("org", org) != org:
+                continue
+            if fetched < sample["t"] / 1000 < window_end and sample["u"].get("sd", 100) < threshold:
+                return True
+    except Exception:
+        pass
+
+    try:
+        rl = load_rate_limits()
+        updated = datetime.fromisoformat(rl["updated_at"]).timestamp()
+        live = rl["seven_day"]
+        same_window = abs(live["resets_at"] - window_end) < 300
+        return updated > fetched and same_window and live["used_percentage"] < threshold
+    except Exception:
+        return False
+
+
 def load_limit_reset() -> dict:
-    """Announced limit reset as {"id": "2026-12-24", "label": "Dec 24"}; {} if none or expired."""
+    """Announced limit reset as {"id": "2026-12-24", "label": "Dec 24"}; {} if none, expired or used."""
     try:
         cfg = json.loads(CLAUDE_CONFIG.read_text(encoding="utf-8"))
+        if _limit_reset_used(cfg):
+            return {}
         now = datetime.now(timezone.utc)
         for key in ("cachedGrowthBookFeatures", "cachedFeatureFlags"):
             fetched_ms = cfg.get(f"{key}At")
@@ -1040,7 +1090,7 @@ class UsageWindow(QWidget):
         self._reset_btn.setToolTip(
             f"Announced by Claude Code. Click to open {LIMIT_RESET_URL}\n"
             "or run /limit-reset in Claude Code.\n"
-            "This app can't tell whether you already used it."
+            "Disappears once local data shows you used it; ✕ hides it now."
         )
         self._reset_btn.clicked.connect(self._open_limit_reset)
         self._reset_dismiss_btn = QPushButton("✕")
