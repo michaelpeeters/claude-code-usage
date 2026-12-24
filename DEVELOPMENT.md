@@ -22,9 +22,9 @@ python claude_usage.py
 pip install pytest ruff mypy PyQt6
 pytest                             # unit tests
 QT_QPA_PLATFORM=offscreen pytest   # headless (same as CI)
-ruff check claude_usage.py tests/
-ruff format --check claude_usage.py tests/
-mypy claude_usage.py
+ruff check .
+ruff format --check .
+mypy claude_usage.py claude_usage_cli.py
 ```
 
 CI runs lint + type checks + tests on Linux (Python 3.10–3.13), macOS, and Windows. CodeQL SAST runs on every PR and weekly.

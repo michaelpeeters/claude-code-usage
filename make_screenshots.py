@@ -1,29 +1,39 @@
 #!/usr/bin/env python3
 """Generate synthetic README screenshots for three typical usage scenarios."""
 
+import re
+import subprocess
 import sys
-import time
 import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
 
-import subprocess
 import claude_usage
+from claude_usage import UsageWindow
+
 # pick up the latest git tag so screenshots always show the current version
-_tag = subprocess.run(
-    ["git", "tag", "--sort=-version:refname"],
-    capture_output=True, text=True,
-).stdout.strip().splitlines()
+_tag = (
+    subprocess.run(
+        ["git", "tag", "--sort=-version:refname"],
+        capture_output=True,
+        text=True,
+    )
+    .stdout.strip()
+    .splitlines()
+)
+
+
 # screenshots must show the *next* release version (auto-release bumps patch on push)
-import re
 def _next_patch(tag: str) -> str:
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
     return f"v{m[1]}.{m[2]}.{int(m[3]) + 1}" if m else tag
-claude_usage.APP_VERSION = _next_patch(_tag[0]) if _tag else "v?.?.?"  # set before importing UsageWindow
-from claude_usage import UsageWindow
+
+
+claude_usage.APP_VERSION = _next_patch(_tag[0]) if _tag else "v?.?.?"
 
 # suppress update banner in screenshots
 UsageWindow._check_for_update = lambda self: None
@@ -38,7 +48,7 @@ TODAY = datetime.now().strftime("%Y-%m-%d")
 DAYS = [(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
 
 NEXT_WEEK_RESET = time.time() + 5 * 24 * 3600  # ~5 days from now (Wed)
-NEXT_5H_RESET   = time.time() + 2 * 3600       # ~2 h from now
+NEXT_5H_RESET = time.time() + 2 * 3600  # ~2 h from now
 
 
 def _daily(token_days: list[int], msgs_per_1k: float = 0.6) -> dict:
@@ -66,7 +76,6 @@ _EXPANDED = {"context": False, "usage": False, "models": False}  # all sections 
 
 SCENARIOS = [
     # (filename, daily, win_tokens, rl, live_contexts, collapsed)
-
     # Light day — Pro plan, 3 low-fill contexts
     (
         "screenshot_pro_low.png",
@@ -77,13 +86,18 @@ SCENARIOS = [
             "seven_day": {"used_percentage": 14.0, "resets_at": NEXT_WEEK_RESET},
         },
         [
-            {"project": "claude-code-usage", "model": "Sonnet", "used": 24_000, "limit": 200_000, "pct": 12.0},
+            {
+                "project": "claude-code-usage",
+                "model": "Sonnet",
+                "used": 24_000,
+                "limit": 200_000,
+                "pct": 12.0,
+            },
             {"project": "radio-etoile", "model": "Sonnet", "used": 16_000, "limit": 200_000, "pct": 8.0},
             {"project": "notes", "model": "Haiku", "used": 10_000, "limit": 200_000, "pct": 5.0},
         ],
         _EXPANDED,
     ),
-
     # Medium day — Max 5x, 3 mid-fill contexts
     (
         "screenshot_max5x_medium.png",
@@ -95,12 +109,17 @@ SCENARIOS = [
         },
         [
             {"project": "my-project", "model": "Opus", "used": 450_000, "limit": 1_000_000, "pct": 45.0},
-            {"project": "claude-code-usage", "model": "Sonnet", "used": 76_000, "limit": 200_000, "pct": 38.0},
+            {
+                "project": "claude-code-usage",
+                "model": "Sonnet",
+                "used": 76_000,
+                "limit": 200_000,
+                "pct": 38.0,
+            },
             {"project": "api-server", "model": "Sonnet", "used": 44_000, "limit": 200_000, "pct": 22.0},
         ],
         _EXPANDED,
     ),
-
     # Heavy day — Max 20x, 3 contexts including two near auto-compact
     (
         "screenshot_max20x_high.png",
@@ -146,7 +165,11 @@ def shoot(app: QApplication, scenario: tuple) -> None:
     win._live_contexts = live_contexts
     for key, val in collapsed.items():
         if val != win._collapsed.get(key, False):
-            btn_map = {"context": win._ctx_hdr_btn, "usage": win._usage_hdr_btn, "models": win._models_hdr_btn}
+            btn_map = {
+                "context": win._ctx_hdr_btn,
+                "usage": win._usage_hdr_btn,
+                "models": win._models_hdr_btn,
+            }
             btn_map[key].click()
             app.processEvents()
     win._apply_refresh(daily, win_tokens, rl)

@@ -35,6 +35,7 @@ def _color(pct: float) -> str:
         return _YELLOW
     return ""
 
+
 # Context windows, prefix-matched, most-specific first. Only older models are listed:
 # newer Claude models all have a 1M window, so new releases work without a change here.
 MODEL_CONTEXT_LIMIT: dict[str, int] = {
@@ -619,7 +620,8 @@ def _print_human(r: dict) -> None:
             used_str = f"{fmt_tokens(c['used'])}/{fmt_tokens(c['limit'])}"
             col = _color(c["pct"])
             reset = _RESET if col else ""
-            print(f"  {c['project']} · {c['model']}  {col}[{bar}] {c['pct']:3.0f}%{reset}  {used_str}{col}{warn}{reset}")
+            gauge = f"{col}[{bar}] {c['pct']:3.0f}%{reset}"
+            print(f"  {c['project']} · {c['model']}  {gauge}  {used_str}{col}{warn}{reset}")
     else:
         print("  no active sessions")
 
@@ -767,7 +769,13 @@ def _print_text(r: dict) -> None:
     )
     if wk.get("limits_pct"):
         print(kv(*((f"{k}_pct", f"{v:.0f}") for k, v in wk["limits_pct"].items())))
-    print(kv(("messages", wk["messages"]), ("sessions", wk["sessions"]), ("api_cost_usd", wk.get("api_cost_usd"))))
+    print(
+        kv(
+            ("messages", wk["messages"]),
+            ("sessions", wk["sessions"]),
+            ("api_cost_usd", wk.get("api_cost_usd")),
+        )
+    )
 
     eu = r.get("extra_usage")
     if eu:
