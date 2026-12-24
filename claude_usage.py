@@ -99,11 +99,12 @@ MODEL_SHORT = {
 }
 
 # Standard API pricing in $/MTok (input, output) — the rate "extra usage" credits
-# bill at once plan limits are exhausted. Cache read = 0.1× input, write = 1.25×.
+# bill at once plan limits are exhausted. Cache rates: see estimate_cost.
 # Prefix-matched, most-specific first.
 # Source of truth: https://platform.claude.com/docs/en/about-claude/pricing
 API_PRICING: dict[str, tuple[float, float]] = {
     "claude-fable-5-2": (8.0, 40.0),
+    "claude-mythos-5-2": (8.0, 40.0),
     "claude-fable": (10.0, 50.0),
     "claude-mythos": (10.0, 50.0),
     "claude-opus-4-1": (15.0, 75.0),
@@ -113,7 +114,21 @@ API_PRICING: dict[str, tuple[float, float]] = {
     "claude-opus": (5.0, 25.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-sonnet": (3.0, 15.0),
+    "claude-haiku-5-5": (0.1, 0.5),
     "claude-haiku": (1.0, 5.0),
+}
+# Haiku 5.5 costs more when the whole prompt (cache included) exceeds 100K tokens.
+_HAIKU_5_5_LONG = (0.5, 2.5)
+# Cache-read price as a fraction of the input price; every other model uses 0.1.
+CACHE_READ_RATE: dict[str, float] = {
+    "claude-fable-5-1": 0.025,
+    "claude-fable-5-2": 0.025,
+    "claude-mythos-5-1": 0.025,
+    "claude-mythos-5-2": 0.025,
+    "claude-opus-5-5": 0.05,
+    "claude-opus-5-6": 0.05,
+    "claude-sonnet-5-5": 0.05,
+    "claude-sonnet-5-6": 0.05,
 }
 
 
@@ -124,12 +139,16 @@ def estimate_cost(model: str, usage: dict) -> float:
             break
     else:
         return 0.0
-    return (
-        usage.get("input_tokens", 0) * pin
-        + usage.get("cache_read_input_tokens", 0) * pin * 0.1
-        + usage.get("cache_creation_input_tokens", 0) * pin * 1.25
-        + usage.get("output_tokens", 0) * pout
-    ) / 1_000_000
+    inp = usage.get("input_tokens", 0)
+    read = usage.get("cache_read_input_tokens", 0)
+    write = usage.get("cache_creation_input_tokens", 0)
+    if model.startswith("claude-haiku-5-5") and inp + read + write > 100_000:
+        pin, pout = _HAIKU_5_5_LONG
+    read_rate = next((v for k, v in CACHE_READ_RATE.items() if model.startswith(k)), 0.1)
+    # 1-hour cache writes cost 2× input, 5-minute ones 1.25×
+    write_1h = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0)
+    weighted_in = inp + read * read_rate + write_1h * 2 + (write - write_1h) * 1.25
+    return (weighted_in * pin + usage.get("output_tokens", 0) * pout) / 1_000_000
 
 
 def fmt_cost(usd: float) -> str:
@@ -503,6 +522,7 @@ def collect_usage() -> dict:
     cutoff_mtime = datetime.strptime(cache_cutoff, "%Y-%m-%d").timestamp() if cache_cutoff else 0.0
     week_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     seen_sessions: set[str] = set()
+    counted_cost: dict[str, float] = {}
     for jsonl_file in sorted(PROJECTS_DIR.glob("*/*.jsonl")):
         mtime = jsonl_file.stat().st_mtime
         if cache_cutoff and mtime < cutoff_mtime and mtime < week_cutoff.timestamp():
@@ -529,7 +549,13 @@ def collect_usage() -> dict:
                     # API-rate cost estimate for the whole 7-day window, even for
                     # days the stats-cache already covers (it has no cache-token split).
                     if dt >= week_cutoff and raw_model and not raw_model.startswith("<"):
-                        daily[d]["cost"] += estimate_cost(raw_model, usage)
+                        # One response is logged once per content block, repeating its usage:
+                        # count it once, keeping the last (most complete) entry.
+                        cost = estimate_cost(raw_model, usage)
+                        msg_id = msg.get("id", "")
+                        daily[d]["cost"] += cost - counted_cost.get(msg_id, 0.0)
+                        if msg_id:
+                            counted_cost[msg_id] = cost
                     # Only overlay dates the cache didn't already cover fully,
                     # OR always include today (cache may be stale intraday)
                     today_str = datetime.now().strftime("%Y-%m-%d")

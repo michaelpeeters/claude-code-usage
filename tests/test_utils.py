@@ -434,3 +434,50 @@ def test_context_limit(module, model, used, expected):
     import importlib
 
     assert importlib.import_module(module).context_limit(model, used) == expected
+
+
+@pytest.mark.parametrize("module", ["claude_usage", "claude_usage_cli"])
+@pytest.mark.parametrize(
+    "model,usage,expected",
+    [
+        ("claude-opus-5-6", {"cache_read_input_tokens": 1_000_000}, 0.20),
+        ("claude-sonnet-5-6", {"cache_read_input_tokens": 1_000_000}, 0.10),
+        ("claude-sonnet-5", {"cache_read_input_tokens": 1_000_000}, 0.20),
+        ("claude-fable-5-2", {"cache_read_input_tokens": 1_000_000}, 0.20),
+        ("claude-fable-5", {"cache_read_input_tokens": 1_000_000}, 1.00),
+        ("claude-haiku-5-5", {"input_tokens": 100_000}, 0.01),
+        ("claude-haiku-5-5", {"cache_read_input_tokens": 1_000_000}, 0.05),
+        ("claude-haiku-4-5", {"input_tokens": 1_000_000}, 1.00),
+        (
+            "claude-opus-5-6",
+            {
+                "cache_creation_input_tokens": 1_000_000,
+                "cache_creation": {"ephemeral_1h_input_tokens": 600_000},
+            },
+            0.6 * 8 + 0.4 * 5,
+        ),
+    ],
+)
+def test_estimate_cost_current_rates(module, model, usage, expected):
+    import importlib
+
+    assert importlib.import_module(module).estimate_cost(model, usage) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("module", ["claude_usage", "claude_usage_cli"])
+def test_collect_usage_counts_repeated_response_cost_once(module, tmp_path):
+    import importlib
+
+    now = datetime.now(timezone.utc)
+    partial = _assistant_entry(now - timedelta(hours=1), 500_000, 0)
+    final = _assistant_entry(now - timedelta(hours=1), 1_000_000, 0)
+    partial["message"]["id"] = final["message"]["id"] = "msg_1"
+    _write_jsonl(tmp_path / "proj" / "chat.jsonl", [partial, final, final])
+
+    with (
+        patch(f"{module}.PROJECTS_DIR", tmp_path),
+        patch(f"{module}.STATS_CACHE", tmp_path / "none.json"),
+    ):
+        daily = importlib.import_module(module).collect_usage()
+
+    assert sum(v.get("cost", 0.0) for v in daily.values()) == pytest.approx(3.0)
