@@ -413,3 +413,24 @@ def test_merge_desktop_does_not_override_statusline_extra_usage():
     eu = {"is_enabled": True, "used_credits": 500, "monthly_limit": 2000, "utilization": 25}
     out = merge_desktop_usage({"extra_usage": eu}, {"t": time.time(), "xu": 30.0}, 0.0)
     assert out["extra_usage"] == eu
+
+
+@pytest.mark.parametrize("module", ["claude_usage", "claude_usage_cli"])
+@pytest.mark.parametrize(
+    "model,used,expected",
+    [
+        ("claude-opus-5-6", 237_376, 1_000_000),
+        ("claude-sonnet-5-6", 0, 1_000_000),
+        ("claude-opus-9", 0, 1_000_000),  # future model
+        ("claude-opus-4-8", 0, 1_000_000),
+        ("claude-opus-4-1", 0, 200_000),
+        ("claude-haiku-4-5-20251001", 0, 200_000),
+        ("claude-sonnet-4-6", 100_000, 200_000),
+        ("claude-sonnet-4-6", 250_000, 1_000_000),  # 1M variant
+        ("other", 0, 200_000),
+    ],
+)
+def test_context_limit(module, model, used, expected):
+    import importlib
+
+    assert importlib.import_module(module).context_limit(model, used) == expected

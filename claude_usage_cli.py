@@ -35,14 +35,25 @@ def _color(pct: float) -> str:
         return _YELLOW
     return ""
 
+# Context windows, prefix-matched, most-specific first. Only older models are listed:
+# newer Claude models all have a 1M window, so new releases work without a change here.
 MODEL_CONTEXT_LIMIT: dict[str, int] = {
-    "claude-opus-5-5": 1_000_000,
-    "claude-opus-4-8": 1_000_000,
     "claude-opus-4-7": 1_000_000,
-    "claude-sonnet-5": 1_000_000,
-    "claude-fable-5": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4": 200_000,
+    "claude-sonnet-4": 200_000,
+    "claude-haiku-4": 200_000,
+    "claude-3": 200_000,
+    "claude-": 1_000_000,
 }
 _DEFAULT_CONTEXT_LIMIT = 200_000
+
+
+def context_limit(model: str, used: int = 0) -> int:
+    """Context window of a model; 1M if usage already exceeds the listed window."""
+    limit = next((v for k, v in MODEL_CONTEXT_LIMIT.items() if model.startswith(k)), _DEFAULT_CONTEXT_LIMIT)
+    return max(limit, 1_000_000) if used > limit else limit
+
 
 MODEL_SHORT = {
     "claude-sonnet-4-6": "Sonnet",
@@ -50,6 +61,10 @@ MODEL_SHORT = {
     "claude-opus-4-7": "Opus",
     "claude-opus-4-8": "Opus",
     "claude-opus-5-5": "Opus",
+    "claude-opus-5-6": "Opus",
+    "claude-sonnet-5-6": "Sonnet",
+    "claude-haiku-5-5": "Haiku",
+    "claude-fable-5-2": "Fable",
     "claude-fable-5": "Fable",
     "claude-mythos-5": "Mythos",
     "claude-haiku-4-5-20251001": "Haiku",
@@ -77,11 +92,13 @@ def fmt_tokens(n: int) -> str:
 # bill at once plan limits are exhausted. Cache read = 0.1× input, write = 1.25×.
 # Prefix-matched, most-specific first.
 API_PRICING: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.0, 40.0),
     "claude-fable": (10.0, 50.0),
     "claude-mythos": (10.0, 50.0),
     "claude-opus-4-1": (15.0, 75.0),
     "claude-opus-4-2": (15.0, 75.0),
     "claude-opus-5-5": (4.0, 20.0),
+    "claude-opus-5-6": (4.0, 20.0),
     "claude-opus": (5.0, 25.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-sonnet": (3.0, 15.0),
@@ -329,7 +346,7 @@ def collect_live_contexts() -> list[dict]:
                     continue
                 model = MODEL_SHORT.get(raw_model, raw_model.split("-")[1] if "-" in raw_model else raw_model)
                 project = os.path.basename(cwd) if cwd else jsonl_file.parts[-2]
-                limit = MODEL_CONTEXT_LIMIT.get(raw_model, _DEFAULT_CONTEXT_LIMIT)
+                limit = context_limit(raw_model, used)
                 pct = used / limit * 100
                 results.append(
                     {
