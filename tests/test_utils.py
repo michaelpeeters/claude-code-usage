@@ -481,3 +481,31 @@ def test_collect_usage_counts_repeated_response_cost_once(module, tmp_path):
         daily = importlib.import_module(module).collect_usage()
 
     assert sum(v.get("cost", 0.0) for v in daily.values()) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("module", ["claude_usage", "claude_usage_cli"])
+def test_usage_merges_repeats_and_includes_subagents(module, tmp_path):
+    import importlib
+
+    mod = importlib.import_module(module)
+    now = datetime.now(timezone.utc)
+    main = _assistant_entry(now, 1000, 0)
+    sub = _assistant_entry(now, 200, 0)
+    nested = _assistant_entry(now, 30, 0)
+    main["message"]["id"], sub["message"]["id"], nested["message"]["id"] = "m", "s", "n"
+    for e in (main, sub, nested):
+        e["sessionId"] = "sess"
+    _write_jsonl(tmp_path / "proj" / "sess.jsonl", [main, main])
+    _write_jsonl(tmp_path / "proj" / "sess" / "subagents" / "agent-1.jsonl", [sub, sub])
+    _write_jsonl(tmp_path / "proj" / "sess" / "subagents" / "workflows" / "wf_1" / "agent-2.jsonl", [nested])
+
+    with (
+        patch(f"{module}.PROJECTS_DIR", tmp_path),
+        patch(f"{module}.STATS_CACHE", tmp_path / "none.json"),
+    ):
+        daily = mod.collect_usage()
+        window = mod.collect_5h_window()
+
+    day = daily[now.strftime("%Y-%m-%d")]
+    assert (day["messages"], day["sessions"], day["tokens"]) == (3, 1, 1230)
+    assert window == 1230

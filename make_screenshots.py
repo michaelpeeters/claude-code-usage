@@ -80,7 +80,7 @@ SCENARIOS = [
     (
         "screenshot_pro_low.png",
         _daily([180_000, 95_000, 220_000, 310_000, 0, 140_000, 75_000]),
-        240_000,
+        120_000,
         {
             "five_hour": {"used_percentage": 16.0, "resets_at": NEXT_5H_RESET},
             "seven_day": {"used_percentage": 14.0, "resets_at": NEXT_WEEK_RESET},
@@ -102,7 +102,7 @@ SCENARIOS = [
     (
         "screenshot_max5x_medium.png",
         _daily([1_200_000, 980_000, 1_500_000, 750_000, 1_100_000, 600_000, 420_000]),
-        1_140_000,
+        570_000,
         {
             "five_hour": {"used_percentage": 38.0, "resets_at": NEXT_5H_RESET},
             "seven_day": {"used_percentage": 43.0, "resets_at": NEXT_WEEK_RESET},
@@ -124,7 +124,7 @@ SCENARIOS = [
     (
         "screenshot_max20x_high.png",
         _daily([4_800_000, 5_200_000, 3_900_000, 6_100_000, 4_400_000, 5_700_000, 2_100_000]),
-        7_100_000,
+        3_550_000,
         {
             "five_hour": {"used_percentage": 71.0, "resets_at": NEXT_5H_RESET},
             "seven_day": {"used_percentage": 82.0, "resets_at": NEXT_WEEK_RESET},

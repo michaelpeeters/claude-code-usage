@@ -15,8 +15,8 @@ PROJECTS_DIR = CLAUDE_DIR / "projects"
 RATE_LIMITS_CACHE = CLAUDE_DIR / "rate-limits-cache.json"
 
 LIVE_WINDOW_MIN = 30
-THROTTLE_ESTIMATE = 1_500_000
-WEEK_ESTIMATE = 7_500_000
+THROTTLE_ESTIMATE = 750_000
+WEEK_ESTIMATE = 3_750_000
 
 # Claude Code auto-compacts before the full context window is consumed.
 # Observed: compaction fires around 90% of the model's stated limit.
@@ -74,9 +74,9 @@ MODEL_SHORT = {
 
 
 def _infer_plan(ceiling_5h: int) -> str:
-    if ceiling_5h >= 10_000_000:
+    if ceiling_5h >= 5_000_000:
         return "Max 20x"
-    if ceiling_5h >= 3_000_000:
+    if ceiling_5h >= 1_500_000:
         return "Max 5x"
     return "Pro"
 
@@ -289,34 +289,49 @@ def write_statusline(command: str) -> None:
     tmp.replace(CLAUDE_SETTINGS)
 
 
-def collect_5h_window() -> int:
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=5)
-    cutoff_ts = cutoff.timestamp()
-    total = 0
-    for jsonl_file in PROJECTS_DIR.glob("*/*.jsonl"):
-        if jsonl_file.stat().st_mtime < cutoff_ts:
-            continue
+def collect_responses(since: float) -> list[tuple[datetime, str, str, dict]]:
+    """(time, session id, model, usage) of every API response in transcripts modified after `since`.
+
+    Includes subagent transcripts. One response is logged once per content block, repeating
+    its usage, so entries are merged by message id, keeping the last usage.
+    """
+    responses: dict[str, tuple[datetime, str, str, dict]] = {}
+    paths = [*PROJECTS_DIR.glob("*/*.jsonl"), *PROJECTS_DIR.glob("*/*/subagents/**/*.jsonl")]
+    for jsonl_file in sorted(paths):
         try:
+            if jsonl_file.stat().st_mtime < since:
+                continue
             with open(jsonl_file) as f:
-                for raw in f:
-                    raw = raw.strip()
-                    if not raw:
+                for n, raw in enumerate(f):
+                    if '"assistant"' not in raw:  # cheap pre-filter, parsing is slow
                         continue
                     obj = json.loads(raw)
                     if obj.get("type") != "assistant":
                         continue
+                    msg = obj.get("message", {})
+                    usage = msg.get("usage", {})
                     ts = obj.get("timestamp", "")
-                    if not ts:
+                    if not usage or not ts:
                         continue
-                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    if dt < cutoff:
-                        continue
-                    usage = obj.get("message", {}).get("usage", {})
-                    total += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+                    key = msg.get("id") or f"{jsonl_file}:{n}"
+                    if key in responses:
+                        responses[key] = (*responses[key][:3], usage)
+                    else:
+                        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                        responses[key] = (dt, obj.get("sessionId", ""), msg.get("model", ""), usage)
         except Exception:
             continue
-    return total
+    return list(responses.values())
+
+
+def collect_5h_window() -> int:
+    """Sum real tokens (input+output) from the last 5 hours across all transcripts."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=5)
+    return sum(
+        usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+        for dt, _, _, usage in collect_responses(cutoff.timestamp())
+        if dt >= cutoff
+    )
 
 
 def collect_live_contexts() -> list[dict]:
@@ -364,7 +379,9 @@ def collect_live_contexts() -> list[dict]:
                 raw_model = last_usage_entry.get("message", {}).get("model", "")
                 if raw_model == "<synthetic>":
                     continue
-                model = MODEL_SHORT.get(raw_model, raw_model.split("-")[1] if "-" in raw_model else raw_model)
+                model = MODEL_SHORT.get(
+                    raw_model, raw_model.split("-")[1].capitalize() if "-" in raw_model else raw_model
+                )
                 project = os.path.basename(cwd) if cwd else jsonl_file.parts[-2]
                 limit = context_limit(raw_model, used)
                 pct = used / limit * 100
@@ -420,62 +437,35 @@ def collect_usage() -> dict:
 
     cutoff_mtime = datetime.strptime(cache_cutoff, "%Y-%m-%d").timestamp() if cache_cutoff else 0.0
     week_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    since = min(cutoff_mtime, week_cutoff.timestamp())
     seen_sessions: set[str] = set()
-    counted_cost: dict[str, float] = {}
-    for jsonl_file in sorted(PROJECTS_DIR.glob("*/*.jsonl")):
-        mtime = jsonl_file.stat().st_mtime
-        if cache_cutoff and mtime < cutoff_mtime and mtime < week_cutoff.timestamp():
+    for dt, sid, raw_model, usage in collect_responses(since):
+        d = dt.strftime("%Y-%m-%d")
+        # API-rate cost estimate for the whole 7-day window, even for
+        # days the stats-cache already covers (it has no cache-token split).
+        if dt >= week_cutoff and raw_model and not raw_model.startswith("<"):
+            daily[d]["cost"] += estimate_cost(raw_model, usage)
+        # Only overlay dates the cache didn't already cover fully,
+        # OR always include today (cache may be stale intraday)
+        if d <= cache_cutoff and d != today_str:
             continue
-        try:
-            with open(jsonl_file) as f:
-                for raw in f:
-                    raw = raw.strip()
-                    if not raw:
-                        continue
-                    obj = json.loads(raw)
-                    if obj.get("type") != "assistant":
-                        continue
-                    ts = obj.get("timestamp", "")
-                    if not ts:
-                        continue
-                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    d = dt.strftime("%Y-%m-%d")
-                    msg = obj.get("message", {})
-                    usage = msg.get("usage", {})
-                    if not usage:
-                        continue
-                    raw_model = msg.get("model", "")
-                    if dt >= week_cutoff and raw_model and not raw_model.startswith("<"):
-                        # One response is logged once per content block, repeating its usage:
-                        # count it once, keeping the last (most complete) entry.
-                        cost = estimate_cost(raw_model, usage)
-                        msg_id = msg.get("id", "")
-                        daily[d]["cost"] += cost - counted_cost.get(msg_id, 0.0)
-                        if msg_id:
-                            counted_cost[msg_id] = cost
-                    today_str = datetime.now().strftime("%Y-%m-%d")
-                    if d <= cache_cutoff and d != today_str:
-                        continue
-                    sid = obj.get("sessionId", "")
-                    daily[d]["messages"] += 1
-                    if sid and sid not in seen_sessions:
-                        seen_sessions.add(sid)
-                        daily[d]["sessions"].add(sid)
-                    inp = usage.get("input_tokens", 0)
-                    out = usage.get("output_tokens", 0)
-                    daily[d]["input"] += inp
-                    daily[d]["output"] += out
-                    daily[d]["cache_read"] += usage.get("cache_read_input_tokens", 0)
-                    daily[d]["cache_create"] += usage.get("cache_creation_input_tokens", 0)
-                    if not raw_model or raw_model.startswith("<"):
-                        continue
-                    model = MODEL_SHORT.get(
-                        raw_model,
-                        raw_model.split("-")[1] if "-" in raw_model else raw_model,
-                    )
-                    daily[d]["models"][model] += inp + out
-        except Exception:
+        daily[d]["messages"] += 1
+        if sid and sid not in seen_sessions:
+            seen_sessions.add(sid)
+            daily[d]["sessions"].add(sid)
+        inp = usage.get("input_tokens", 0)
+        out = usage.get("output_tokens", 0)
+        daily[d]["input"] += inp
+        daily[d]["output"] += out
+        daily[d]["cache_read"] += usage.get("cache_read_input_tokens", 0)
+        daily[d]["cache_create"] += usage.get("cache_creation_input_tokens", 0)
+        if not raw_model or raw_model.startswith("<"):
             continue
+        model = MODEL_SHORT.get(
+            raw_model, raw_model.split("-")[1].capitalize() if "-" in raw_model else raw_model
+        )
+        daily[d]["models"][model] += inp + out
 
     result = {}
     for d, v in daily.items():
