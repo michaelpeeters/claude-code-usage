@@ -315,7 +315,10 @@ def _limit_reset_used(cfg: dict) -> bool:
         account = cfg.get("oauthAccount") or {}
         if account.get("accountUuid", snap.get("accountUuid")) != snap.get("accountUuid"):
             return False  # snapshot of another account
-        grants = snap["utilization"]["cedar_ember"]["grants"]
+        resets = snap["utilization"]["cedar_ember"]
+        if resets is None:
+            return True  # null once there's nothing left to use; a missing key means unknown
+        grants = resets["grants"]
         left = sum(g["resets_left"] for g in grants)
         if left != 1:
             return left < 1  # with several left, one drop doesn't mean they're all gone

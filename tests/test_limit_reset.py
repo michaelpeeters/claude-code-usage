@@ -76,7 +76,15 @@ def snapshot(tmp_path):
     desktop, statusline = tmp_path / "desktop.json", tmp_path / "rl.json"
 
     def write(
-        left=1, sd=None, sd_at=now, sd_org="org", live=None, live_at=now, live_end=window_end, account="me"
+        left=1,
+        sd=None,
+        sd_at=now,
+        sd_org="org",
+        live=None,
+        live_at=now,
+        live_end=window_end,
+        account="me",
+        **extra,
     ):
         d = _day(3)
         grants = [] if left is None else [{"resets_left": left}]
@@ -92,9 +100,12 @@ def snapshot(tmp_path):
                         "resets_at": datetime.fromtimestamp(window_end, timezone.utc).isoformat(),
                     },
                     "cedar_ember": {"grants": grants},
+                    **extra,
                 },
             },
         }
+        if extra.get("cedar_ember") == "missing":
+            del cfg["cachedUsageUtilization"]["utilization"]["cedar_ember"]
         claude_usage.CLAUDE_CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
         if sd is not None:
             desktop.write_text(json.dumps({"samples": [{"t": sd_at * 1000, "org": sd_org, "u": {"sd": sd}}]}))
@@ -115,6 +126,7 @@ def snapshot(tmp_path):
     [
         {"left": 0},
         {"left": None},
+        {"cedar_ember": None},  # what Claude Code writes once no reset is left
         {"sd": 1},  # Desktop saw weekly usage drop
         {"live": 35},  # statusline did
     ],
@@ -128,6 +140,7 @@ def test_used_reset_is_hidden(snapshot, kwargs):
     "kwargs",
     [
         {},
+        {"cedar_ember": "missing"},  # Claude Code version without this field
         {"sd": 99, "live": 98},  # no real drop
         {"left": 2, "sd": 1},  # another one left
         {"sd": 1, "sd_at": time.time() - 7200},  # older than the snapshot
