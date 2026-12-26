@@ -147,9 +147,7 @@ SCENARIOS = [
 
 def shoot(app: QApplication, scenario: tuple) -> None:
     filename, daily, win_tokens, rl, live_contexts, collapsed = scenario
-    _no_settings = Path(_TMPDIR) / f"{filename}.json"
     with (
-        patch("claude_usage.SETTINGS_CACHE", _no_settings),
         patch("claude_usage.CLAUDE_CONFIG", Path(_TMPDIR) / "no-claude.json"),
         patch("claude_usage.PROJECTS_DIR", Path(_TMPDIR)),
         patch("claude_usage.STATS_CACHE", Path(_TMPDIR) / "none.json"),
@@ -194,7 +192,13 @@ def main() -> None:
     app.setApplicationName("Claude Usage")
 
     for scenario in SCENARIOS:
-        shoot(app, scenario)
+        # Patched for the whole shot: expanding sections and closing the window both save
+        # state, which must never land in the real widget's settings/position files.
+        with (
+            patch("claude_usage.SETTINGS_CACHE", Path(_TMPDIR) / f"{scenario[0]}.json"),
+            patch("claude_usage.POS_CACHE", Path(_TMPDIR) / "pos.json"),
+        ):
+            shoot(app, scenario)
 
     print("Done.")
 

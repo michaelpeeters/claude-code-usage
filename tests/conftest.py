@@ -19,3 +19,14 @@ def _no_claude_config(tmp_path_factory):
     """Keep the dev machine's real ~/.claude.json out of the tests."""
     with patch("claude_usage.CLAUDE_CONFIG", tmp_path_factory.mktemp("config") / ".claude.json"):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_widget_state(tmp_path_factory):
+    """Keep tests from overwriting the real widget's saved layout and position."""
+    state = tmp_path_factory.mktemp("state")
+    with (
+        patch("claude_usage.SETTINGS_CACHE", state / "settings.json"),
+        patch("claude_usage.POS_CACHE", state / "pos.json"),
+    ):
+        yield
