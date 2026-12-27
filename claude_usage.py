@@ -263,14 +263,47 @@ def merge_desktop_usage(rl: dict, desktop: dict, rl_mtime: float) -> dict:
     return rl
 
 
+def load_claude_code_usage() -> tuple[dict, float]:
+    """Claude Code's own usage snapshot as (statusline-style rate limits, fetch time); ({}, 0.0) if none.
+
+    Claude Code caches the account-wide usage in ~/.claude.json, also in sessions that
+    never run the statusline (editor extensions, Agent SDK apps). Undocumented format:
+    any surprise just means "no data".
+    """
+    try:
+        cfg = json.loads(CLAUDE_CONFIG.read_text(encoding="utf-8"))
+        snap = cfg["cachedUsageUtilization"]
+        account = cfg.get("oauthAccount") or {}
+        if account.get("accountUuid", snap.get("accountUuid")) != snap.get("accountUuid"):
+            return {}, 0.0  # snapshot of another account
+        rl: dict = {}
+        for key in _DESKTOP_KEYS.values():
+            limit = snap["utilization"].get(key)
+            if not limit or limit.get("utilization") is None:
+                continue
+            rl[key] = {"used_percentage": float(limit["utilization"]), "source": "claude-code"}
+            if limit.get("resets_at"):
+                # Python 3.10's fromisoformat() doesn't accept a trailing "Z"
+                reset = datetime.fromisoformat(limit["resets_at"].replace("Z", "+00:00"))
+                rl[key]["resets_at"] = int(reset.timestamp())
+        return (rl, snap["fetchedAtMs"] / 1000) if rl else ({}, 0.0)
+    except Exception:
+        return {}, 0.0
+
+
 def load_combined_rate_limits() -> dict:
-    """Statusline rate limits with the latest Claude Desktop sample merged in."""
+    """The newest of statusline cache and Claude Code snapshot, with the latest Desktop sample merged in."""
     rl = load_rate_limits()
     try:
-        rl_mtime = RATE_LIMITS_CACHE.stat().st_mtime
+        rl_time = RATE_LIMITS_CACHE.stat().st_mtime
     except OSError:
-        rl_mtime = 0.0
-    return merge_desktop_usage(rl, load_desktop_usage(), rl_mtime)
+        rl_time = 0.0
+    snapshot, fetched = load_claude_code_usage()
+    if fetched > rl_time:
+        rl, rl_time = {**rl, **snapshot}, fetched
+    else:
+        rl = {**snapshot, **rl}
+    return merge_desktop_usage(rl, load_desktop_usage(), rl_time)
 
 
 def _rl_source(entry: dict) -> str:

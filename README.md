@@ -22,7 +22,7 @@ A lightweight desktop widget that shows your [Claude Code](https://claude.ai/cod
 - **Limit-reset hint** — when Claude Code announces a promotional limit reset, shows its use-by date with a link to use it. It disappears once local data shows the reset was used (none left, or weekly usage dropped mid-week); ✕ hides it right away
 - Collapsible sections — state persists across restarts
 
-Everything is computed from local data — `~/.claude` (transcripts, stats cache, statusline cache), `~/.claude.json` (limit-reset announcements and resets left) and, if present, Claude Desktop's `plan-usage-history.json` — the app itself never calls any API.
+Everything is computed from local data — `~/.claude` (transcripts, stats cache, statusline cache), `~/.claude.json` (usage snapshot, limit-reset announcements and resets left) and, if present, Claude Desktop's `plan-usage-history.json` — the app itself never calls any API.
 
 ---
 
